@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autoclave-simulator"
+dynamic = ["version"]
+description = "CO2 autoclave exposure simulator for trace-impurity kinetics, corrosion and wash-water chemistry using NeqSim."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "matplotlib",
+    "neqsim",
+    "numpy>=2.0",
+    "pandas",
+    "plotly>=5.0.0",
+    "scipy",
+]
+
+[project.urls]
+Repository = "https://github.com/equinor/AutoclaveSimulator"
+
+[tool.setuptools.dynamic]
+version = {attr = "autoclave_simulator.releases.MODEL_VERSION"}
