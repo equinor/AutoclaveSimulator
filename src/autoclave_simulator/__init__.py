@@ -1,4 +1,4 @@
-"""CO2 Autoclave Exposure Simulator."""
+"""Autoclave Simulator."""
 
 from .kinetics import AutoclaveExperiment, CO2ImpurityKineticsModel, CO2ImpurityReactorExperiment
 from .releases import MODEL_HISTORY, MODEL_LABEL, MODEL_VERSION
