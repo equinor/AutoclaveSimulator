@@ -1,4 +1,4 @@
-# CO2 Autoclave Exposure Simulator (AES)
+# Autoclave Simulator
 
 Python engine for simulating trace-impurity reactions, wall and coupon corrosion,
 and wash-water chemistry in a stirred CO2 autoclave. A feed schedule can change

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autoclave-simulator"
 dynamic = ["version"]
-description = "CO2 autoclave exposure simulator for trace-impurity kinetics, corrosion and wash-water chemistry using NeqSim."
+description = "Autoclave Simulator for trace-impurity kinetics, corrosion and wash-water chemistry in CO2 using NeqSim."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
