@@ -1,9 +1,10 @@
 """Engine releases, newest first. The package build reads MODEL_VERSION."""
 
-MODEL_VERSION = '2.9.0'
+MODEL_VERSION = '2.10.0'
 MODEL_LABEL = f'Model v{MODEL_VERSION}'
 MODEL_HISTORY = (
-    ('19 December 2026', MODEL_VERSION, 'Engine only: revised density and hydration effects on NO recycling and sulfur conversion. Web kinetics unchanged.'),
+    ('30 December 2026', MODEL_VERSION, 'Added optional CO and COS feeds with nonreacting CSTR transport, outlet tracking and elemental balances.'),
+    ('19 December 2026', '2.9.0', 'Engine only: revised density and hydration effects on NO recycling and sulfur conversion. Web kinetics unchanged.'),
     ('19 December 2026', '2.8.0', 'Engine only: revised competition for cold, hydrated surface sites. Web kinetics unchanged.'),
     ('19 December 2026', '2.7.0', 'Engine only: revised cold-film chemistry and competition between sulfide and glycol. Web kinetics unchanged.'),
     ('19 December 2026', '2.6.0', 'Engine only: added mixed sulfide and NO₂ activation in dilute CO₂. Web kinetics unchanged.'),

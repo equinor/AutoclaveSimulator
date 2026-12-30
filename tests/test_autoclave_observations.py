@@ -68,9 +68,43 @@ class AutoclaveOrganicTests(unittest.TestCase):
         self.assertGreater(a.ppm['MeOH'][-1], 0.)
         np.testing.assert_allclose(a.ppm['MeOH'], a.ppm['HCOOH'])
         self.assertFalse(np.any(a.ppm['MeONx']))
-        for feed in ({'MeOH': -1.}, {'TEG': np.nan}, {'MeOHH': 5.}):
+        for feed in ({'MeOH': -1.}, {'TEG': np.nan}, {'MeOHH': 5.}, {'CO': -1.}, {'COS': np.inf}):
             with self.subTest(feed=feed), self.assertRaises(ValueError):
                 a.set_phases([(0., feed)], 1.)
+
+    def test_tracer_dose_isolation_washout_and_atom_balance(self):
+        a = self.a
+        doses = {'CO': 12., 'COS': 3.}
+        a.set_phases([(0., {}), (1., doses), (3., 0., {'CO': 80.}), (4., 25., {})], 6.).run()
+        self.assertIsNone(a.exp.model.organic_stoich)
+        tau = a.exp._phase_models[1].get_reactor_geometry()['residence_time_hours']
+        uptake = 1. - np.exp(-np.clip(a.t_h - 1., 0., 2.) / tau)
+        washout = np.exp(-np.maximum(a.t_h - 4., 0.) / (2. * tau))
+        for species, dose in doses.items():
+            np.testing.assert_allclose(a.ppm[species], dose * uptake * washout, atol=1e-12)
+        balance = a.get_mass_balance_table()
+        fed = balance[balance['Time (h)'] == '1-3'].set_index('Element')['Fed (mmol)']
+        self.assertAlmostEqual(fed['S'], 3. * 50. * 2. / 44.0095 / 1000.)
+        self.assertAlmostEqual(fed['C'], 5. * fed['S'])
+        self.assertAlmostEqual(fed['O'], fed['C'])
+        np.testing.assert_allclose(balance['Residual (mmol)'], 0., atol=1e-12)
+        self.assertEqual(a._fed_element_umol('S', reactive_only=True)[-1], 0.)
+        a.set_phases([(0., {'CO': 0.}), (1., 0., doses)], 2.).run()
+        self.assertEqual(tuple(a.ppm), CO2ImpurityKineticsModel.SPECIES)
+
+    def test_single_tracer_does_not_react_with_organic_feeds(self):
+        a = self.a
+        feed = {'MeOH': 5., 'O2': 8., 'NO2': 3.}
+        a.set_phases([(0., feed)], 5.).run()
+        baseline = a.ppm
+        for species, absent in [('CO', 'COS'), ('COS', 'CO')]:
+            with self.subTest(species=species):
+                a.set_phases([(0., {**feed, species: 18.})], 5.).run()
+                self.assertNotIn(absent, a.ppm)
+                tau = a.exp.model.get_reactor_geometry()['residence_time_hours']
+                np.testing.assert_allclose(a.ppm[species], 18. * (1. - np.exp(-a.t_h / tau)), atol=1e-12)
+                for name, values in baseline.items():
+                    np.testing.assert_array_equal(a.ppm[name], values)
 
     def test_alcohol_partition_preserves_no2_demand_and_respects_oxygen(self):
         feed = dict.fromkeys(ORGANIC_FEEDS, 0.)

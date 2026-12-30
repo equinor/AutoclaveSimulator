@@ -397,6 +397,8 @@ def _fractional_activity(concentration, exponent, floor=MIN_CONCENTRATION_FLOOR)
 # balance; neither their identity nor their recovery in a rinse is known.
 ORGANIC_FEEDS = ('MeOH', 'TEG', 'CH3CHO', 'C4H6O', 'HCOOH', 'HCHO', 'CH3COOH')
 ORGANIC_SPECIES = ORGANIC_FEEDS + ('MeONx', 'TEGONx', 'C4H6N2O5', 'C6H12O5')
+TRACER_FEEDS = ('CO', 'COS')
+OPTIONAL_FEEDS = ORGANIC_FEEDS + TRACER_FEEDS
 ORGANIC_K = {'MeOH': 0.22, 'TEG': 0.8, 'aldehyde': 0.0025, 'C4H6O': 0.009}
 ORGANIC_STOICH = {
     'R20': {'MeOH': -2, 'NO2': -2, 'MeONx': 1, 'H2O': 1},
@@ -3526,7 +3528,9 @@ class CO2ImpurityReactorExperiment:
         feed = {s: 0.0 for s in self.model.SPECIES}
         if isinstance(feed_ppm, dict) and phase_mass_flow_g_h > 0.0:
             for k, v in feed_ppm.items():
-                if k in feed:
+                if k in TRACER_FEEDS and (not np.isfinite(float(v)) or float(v) < 0):
+                    raise ValueError(f'{k} must be finite and non-negative')
+                if k in feed or k in TRACER_FEEDS:
                     feed[k] = float(v)
 
         self.phases.append({
@@ -3568,12 +3572,13 @@ class CO2ImpurityReactorExperiment:
             )
 
         all_t_h = []
-        all_ppm = {s: [] for s in self.model.SPECIES}
+        tracers = tuple(s for s in TRACER_FEEDS if any(p['feed_ppm'].get(s, 0.) > 0 for p in self.phases))
+        all_ppm = {s: [] for s in self.model.SPECIES + tracers}
         extra_keys = self.model.EXTRA_STATE_KEYS
         all_wall_solid = {k: [] for k in extra_keys}
         current_cumulative_t = 0.0
 
-        current_state_ppm = {s: 0.0 for s in self.model.SPECIES}
+        current_state_ppm = {s: 0.0 for s in all_ppm}
         current_wall_solid = {k: 0.0 for k in extra_keys}
         self._phase_models = []
         for idx, phase in enumerate(self.phases):
@@ -3600,19 +3605,25 @@ class CO2ImpurityReactorExperiment:
             ppm_res = res_flow['ppm']
             wall_solid_res = res_flow['wall_solid']
 
+            # Solve CSTR mixing separately so tracers cannot perturb adaptive chemistry steps.
+            if tracers:
+                remaining = np.exp(-t_res * 3600. / tau_sec) if tau_sec > 0 else np.ones_like(t_res)
+                for s in tracers:
+                    ppm_res[s] = current_state_ppm[s] * remaining + feed.get(s, 0.) * (1. - remaining)
+
             first_sample = 0 if idx == 0 else 1
             all_t_h.append(current_cumulative_t + t_res[first_sample:])
-            for s in self.model.SPECIES:
+            for s in all_ppm:
                 all_ppm[s].append(ppm_res[s][first_sample:])
             for k in extra_keys:
                 all_wall_solid[k].append(wall_solid_res[k][first_sample:])
 
             current_cumulative_t += dur_h
-            current_state_ppm = {s: ppm_res[s][-1] for s in self.model.SPECIES}
+            current_state_ppm = {s: ppm_res[s][-1] for s in all_ppm}
             current_wall_solid = {k: wall_solid_res[k][-1] for k in extra_keys}
 
         master_t = np.concatenate(all_t_h)
-        master_ppm = {s: np.concatenate(all_ppm[s]) for s in self.model.SPECIES}
+        master_ppm = {s: np.concatenate(values) for s, values in all_ppm.items()}
         master_wall_solid = {k: np.concatenate(v) for k, v in all_wall_solid.items()}
 
         self.simulation_results = {
@@ -3698,6 +3709,8 @@ class CO2ImpurityReactorExperiment:
 
 
 SPECIES_ATOM_COUNTS = {
+    'CO': {'C': 1, 'O': 1},
+    'COS': {'C': 1, 'O': 1, 'S': 1},
     'MeOH': {'C': 1, 'H': 4, 'O': 1},
     'TEG': {'C': 6, 'H': 14, 'O': 4},
     'CH3CHO': {'C': 2, 'H': 4, 'O': 1},
@@ -4058,10 +4071,10 @@ class AutoclaveExperiment:
         prev = {}
         for start, end, entry in zip(starts, ends, phases_feed):
             _, feed, override, phase_mass_flow_g_h, _, _ = _unpack(entry)
-            unknown = set(feed).difference(CO2ImpurityKineticsModel.SPECIES, ORGANIC_FEEDS)
+            unknown = set(feed).difference(CO2ImpurityKineticsModel.SPECIES, OPTIONAL_FEEDS)
             if unknown:
                 raise ValueError(f'Unknown autoclave feed at {start} h: {sorted(unknown)}')
-            for species in ORGANIC_FEEDS:
+            for species in OPTIONAL_FEEDS:
                 value = feed.get(species, 0.)
                 if not isinstance(value, (float, int, np.number)) or not np.isfinite(value) or value < 0:
                     raise ValueError(f'{species} at {start} h must be finite and non-negative')
@@ -4129,7 +4142,7 @@ class AutoclaveExperiment:
         if self.results is None:
             raise RuntimeError('Call run() before get_values().')
         df = pd.DataFrame({'time_hours': self.t_h})
-        for species in self.exp.model.SPECIES:
+        for species in self.ppm:
             df[species] = self.ppm[species]
         return df
 
@@ -4509,7 +4522,8 @@ class AutoclaveExperiment:
         t_h, t_s = self.t_h, self.t_h * 3600.0
         V_m3 = self.volume_ml * 1e-6
         elements = ('N', 'S', 'H', 'O')
-        if model.organic_stoich is not None:
+        tracers = [s for s in TRACER_FEEDS if s in self.ppm]
+        if model.organic_stoich is not None or tracers:
             elements += ('C',)
 
         atom_fractions = {e: np.zeros_like(t_h) for e in elements}
@@ -4553,6 +4567,15 @@ class AutoclaveExperiment:
             duration_s = (t1 - t0) * 3600.0
             phase_molar_flow_kmol_s = (phase['mass_flow_g_h'] / 1000.0) / MW_CO2 / 3600.0
 
+            # Integrate tracer washout exactly even for residence times shorter than the output grid.
+            tracer_integrals = {}
+            if tracers and phase_molar_flow_kmol_s > 0:
+                tau = state.get_reactor_geometry()['residence_time_seconds']
+                washout_s = -tau * np.expm1(-duration_s / tau)
+                for s in tracers:
+                    inlet = feed_ppm.get(s, 0.)
+                    tracer_integrals[s] = inlet * duration_s + (self.ppm[s][i0] - inlet) * washout_s
+
             for e in elements:
                 fed_mmol = sum(
                     feed_ppm.get(sp, 0.0) * 1e-6 * phase_molar_flow_kmol_s * duration_s * counts[e]
@@ -4563,6 +4586,10 @@ class AutoclaveExperiment:
                     * phase_molar_flow_kmol_s * 1e6
                 accumulation_mmol = (atom_fractions[e][i1] - atom_fractions[e][i0]) \
                     * state.molar_density * V_m3 * 1e6
+                for s, integral in tracer_integrals.items():
+                    atoms = SPECIES_ATOM_COUNTS[s].get(e, 0)
+                    outflow_mmol += atoms * integral * phase_molar_flow_kmol_s
+                    accumulation_mmol += atoms * (self.ppm[s][i1] - self.ppm[s][i0]) * state.molar_density * V_m3
                 wall_mmol = (wall_kmol[e][i1] - wall_kmol[e][i0]) * 1e6
 
                 residual_mmol = fed_mmol - outflow_mmol - accumulation_mmol - wall_mmol
@@ -4618,12 +4645,13 @@ class AutoclaveExperiment:
             'pH': pH,
         })
 
-    def _fed_element_umol(self, element):
+    def _fed_element_umol(self, element, *, reactive_only=False):
         """Integrated elemental input for a pure-CO2 initial charge."""
         total = np.zeros_like(self.t_h, dtype=float)
         for phase, (start, end) in zip(self.exp.phases, self.phase_bounds):
             ppm = sum(value * SPECIES_ATOM_COUNTS[sp].get(element, 0)
-                      for sp, value in phase['feed_ppm'].items() if value)
+                      for sp, value in phase['feed_ppm'].items()
+                      if value and not (reactive_only and sp in TRACER_FEEDS))
             total += ppm * phase['mass_flow_g_h'] / MW_CO2 * np.clip(self.t_h-start, 0, end-start)
         return total
 
@@ -4673,7 +4701,7 @@ class AutoclaveExperiment:
             if self.material != 'carbon_steel' or self.exp.model.wall_area_m2 <= 0:
                 raise ValueError('Empirical rinse recovery requires a carbon-steel coupon')
             nitrogen = self._fed_element_umol('N')
-            sulfur = self._fed_element_umol('S')
+            sulfur = self._fed_element_umol('S', reactive_only=True)
             # Reserve both elements for the retained 1:1 salt before estimating
             # recovery of the separate, mobile acid and ammonia equivalents.
             salt = np.minimum(salt, np.minimum(nitrogen, sulfur))
@@ -4929,10 +4957,10 @@ class AutoclaveExperiment:
         coefficients = {name: dict(values) for name, values in self.REACTION_SPECIES.items()}
         if model.wall_consume_h2o:
             coefficients['Wall O2 / Fe2O3']['H2O'] = -1
-        species = list(model.SPECIES)
+        species = list(self.ppm)
         colors = {name: style[0] for name, style in self.PRODUCT_STYLE.items()}
         colors.update(self.REACTANT_STYLE)
-        colors.update(zip(ORGANIC_SPECIES, map(to_hex, plt.get_cmap('tab20').colors)))
+        colors.update(zip(ORGANIC_SPECIES + TRACER_FEEDS, map(to_hex, plt.get_cmap('tab20').colors)))
         overview_species = {'H2O', 'H2S', 'SO2', 'NO2', 'O2', 'NO', 'H2SO4', 'HNO3', 'S8'}
         figure = go.Figure()
         for name in species:
