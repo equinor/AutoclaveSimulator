@@ -38,6 +38,12 @@ print(MODEL_LABEL, experiment.exp.model.thermodynamic_backend)
 print(experiment.get_values().tail())
 ```
 
+Optional `CO` (carbon monoxide) and `COS` (carbonyl sulfide) feeds are
+nonreacting tracers in ppm-mol. Each appears in the outlet when dosed in
+at least one flowing phase. Concentrations follow CSTR mixing and washout
+and remain constant during zero-flow holds. Both contribute to impurity
+element balances, not reaction rates, carrier properties or rinse chemistry.
+
 ## Tests and releases
 
 Run `python -m unittest discover -s tests` after installation.
